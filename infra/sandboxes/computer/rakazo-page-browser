@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
 import json
 import math
 import mimetypes
@@ -61,6 +62,18 @@ MAX_FORM_CONTROLS = 30
 CUT_CONTROLS = "Snapshot with a query to find the rest."
 # The page decider's extended view lists this many controls, with no line budget.
 EXTENDED_CONTROLS = 240
+# The server hides a run's secrets only where it reads one whole, and this computer never learns them.
+# So where page text is cut, the text the cut left out, this much of it, comes along set apart between
+# these marks: the server matches secrets across it and drops it before anyone reads the result.
+# A secret longer than CUT_CONTEXT + 1 on one line can still show in part where a cut splits it.
+CUT_OPEN, CUT_CLOSE = "\ue000", "\ue001"
+CUT_CONTEXT = 2000
+# The most text a result's controls set apart in all, so a long page's reply still fits its transport. A
+# cut past it shows "…" in place of what it kept: never part of a secret without the rest.
+HIDDEN_BUDGET = 32000
+HIDDEN = re.compile(f"{CUT_OPEN}[^{CUT_CLOSE}]*{CUT_CLOSE}")
+# The most page text a snapshot reads.
+MAX_PAGE_TEXT = 200000
 
 SETTLE_SECONDS = 3.0
 # The most an action's result waits for its requests and the snapshot after them together.
@@ -658,12 +671,12 @@ PAGE_STATE = r"""(() => {
     url: location.href,
     title: (document.title || "").slice(0, 200),
     ready: document.readyState,
-    text: (document.body?.innerText || "").slice(0, 200000),
+    text: (document.body?.innerText || "").slice(0, PAGE_TEXT_READ),
     masked,
     payToken: /^acct_[A-Za-z0-9]{1,64}$/.test(account) ? account : null,
     frames: [...document.querySelectorAll("iframe")].slice(0, 50).map((frame) => frame.src),
   };
-})()"""
+})()""".replace("PAGE_TEXT_READ", str(MAX_PAGE_TEXT + CUT_CONTEXT))
 
 
 class Node:
@@ -718,7 +731,7 @@ def parse_line(text: str) -> Node | None:
 def parse_tree(text: str) -> list[Node]:
     roots: list[Node] = []
     stack: list[Node] = []
-    for line in str(text or "").splitlines():
+    for line in unmarked(str(text or "")).splitlines():
         node = parse_line(line)
         if node is None:
             continue
@@ -749,16 +762,60 @@ def native_options(node: Node) -> list[Node]:
 
 
 def sent(text: str) -> int:
-    """A text's length as the bot receives it, line breaks escaped."""
-    return len(json.dumps(text, ensure_ascii=False)) - 2
+    """A text's length as the bot receives it, line breaks escaped and what a cut left out dropped."""
+    return len(json.dumps(HIDDEN.sub("", text), ensure_ascii=False)) - 2
 
 
-def cut_option(text: str) -> str:
-    # A long option keeps its start and its end, which is where long options usually differ.
-    return f"{text[:50]}…{text[-(MAX_OPTION_TEXT - 51):]}" if len(text) > MAX_OPTION_TEXT else text
+def left_out(text: str) -> str:
+    return f"{CUT_OPEN}{text}{CUT_CLOSE}" if text else ""
 
 
-def options_of(node: Node) -> tuple[list[dict[str, Any]], int]:
+def window(text: str, start: int, end: int) -> str:
+    """text[start:end], with the text just past each end set apart for the server."""
+    return left_out(text[max(0, start - CUT_CONTEXT):start]) + text[start:end] + left_out(text[end:end + CUT_CONTEXT])
+
+
+class Cuts:
+    """The cuts in one result's controls, which share HIDDEN_BUDGET; without one, a plain cut that sets nothing
+    apart, for sizing the controls before choosing which are shown."""
+
+    def __init__(self, budget: int | None = None) -> None:
+        self.left = budget
+
+    def keep(self, text: str, size: int, copies: int = 1) -> str:
+        """text[:size], with the rest after it set apart; `copies`: how many times the result holds it."""
+        if len(text) <= size or self.left is None:
+            return text[:size]
+        return self.spend(window(text, 0, size), copies)
+
+    def option(self, text: str, copies: int) -> str:
+        # A long option keeps its start and its end, which is where long options usually differ.
+        if len(text) <= MAX_OPTION_TEXT:
+            return text
+        end = len(text) - (MAX_OPTION_TEXT - 51)
+        if self.left is None:
+            return f"{text[:50]}…{text[end:]}"
+        return self.spend(f"{window(text, 0, 50)}…{window(text, end, len(text))}", copies)
+
+    def spend(self, cut: str, copies: int) -> str:
+        size = sum(len(span) - 2 for span in HIDDEN.findall(cut)) * copies
+        if self.left is None or size > self.left:
+            return "…"
+        self.left -= size
+        return cut
+
+
+def reply(result: dict[str, Any]) -> str:
+    """A result as printed: text as UTF-8, not escaped, which takes half the bytes or less outside ASCII."""
+    return json.dumps(result, ensure_ascii=False)
+
+
+def unmarked(text: str) -> str:
+    """Page text without the marks, so a page cannot set its own text apart."""
+    return text.replace(CUT_OPEN, "").replace(CUT_CLOSE, "")
+
+
+def options_of(node: Node, cuts: Cuts) -> tuple[list[dict[str, Any]], int]:
     """A dropdown's options as the page shows them: the first MAX_OPTIONS and the chosen one."""
     every = native_options(node)
     shown = every[:MAX_OPTIONS]
@@ -767,7 +824,8 @@ def options_of(node: Node) -> tuple[list[dict[str, Any]], int]:
         shown.append(chosen)
     options = []
     for option in shown:
-        label = cut_option(" ".join(option.name.split()))
+        # Held as the option's label, its value and in the control's line.
+        label = cuts.option(" ".join(option.name.split()), 3)
         attrs = option.attrs.split(", ")
         options.append({"label": label, "value": label, **({"selected": True} if "selected" in attrs else {}),
                         **({"disabled": True} if "disabled" in attrs else {})})
@@ -783,10 +841,10 @@ def describe_options(options: list[dict[str, Any]], total: int) -> str:
     used = 0
     for option in options:
         part = describe(option)
-        if parts and used + len(part) > OPTIONS_CHARS:
+        if parts and used + len(HIDDEN.sub("", part)) > OPTIONS_CHARS:
             break
         parts.append(part)
-        used += len(part) + 2
+        used += len(HIDDEN.sub("", part)) + 2
     chosen = next((option for option in options if option.get("selected")), None)
     if chosen is not None and describe(chosen) not in parts:
         parts.append(describe(chosen))
@@ -801,9 +859,46 @@ CONTROL_ROLES = frozenset({"button", "link", "textbox", "searchbox", "checkbox",
 class Control:
     """A control as the snapshot lists it, with the text a query can find it by."""
 
-    def __init__(self, index: int, line: str, entry: dict[str, Any], node: Node, own: str, nearby: str) -> None:
+    def __init__(self, index: int, line: str, entry: dict[str, Any], node: Node, own: str, nearby: str,
+                 build: Any = None) -> None:
         self.index, self.line, self.entry, self.node, self.own, self.nearby = index, line, entry, node, own, nearby
         self.cost = sent(line) + 1
+        # The line and entry again, each cut setting apart what it left out for the server.
+        self.build = build
+
+
+def detail(controls: list[Control]) -> list[Control]:
+    """The shown controls' lines and entries with the text their cuts left out, as far as the budget goes."""
+    cuts = Cuts(HIDDEN_BUDGET)
+    for control in controls:
+        if control.build:
+            control.line, control.entry = control.build(cuts)
+    return controls
+
+
+def describe_control(node: Node, value: str | None, depth: int, site: str, cuts: Cuts) -> tuple[str, dict[str, Any]]:
+    """A control's line in the tree and its entry in the elements."""
+    entry: dict[str, Any] = {"ref": node.ref, "role": node.role, "name": cuts.keep(node.name, 200)}
+    checked = re.search(r"\bchecked=(true|false)\b", node.attrs)
+    if value is not None and value != "":
+        entry["value"] = cuts.keep(value, 2000)
+    elif checked:
+        entry["value"] = "checked" if checked.group(1) == "true" else "unchecked"
+    line = f"{'  ' * depth}- {node.role}"
+    if node.name:
+        line += " " + json.dumps(cuts.keep(node.name, 100), ensure_ascii=False)
+    line += f" [{node.attrs}]{node.extra}"
+    if site:
+        line += f" {site}"
+    if value is not None and value != "":
+        line += ": " + cuts.keep(value, 100)
+    options, total = options_of(node, cuts)
+    if options:
+        entry["options"] = options
+        if total > len(options):
+            entry["optionsTotal"] = total
+        line += " options: " + describe_options(options, total)
+    return line, entry
 
 
 def words(text: str) -> list[str]:
@@ -1046,30 +1141,14 @@ class PageBrowser:
                 value = node.value
                 if value is not None and (value in masked or set(value) <= {"•"}):
                     value = None
-                entry: dict[str, Any] = {"ref": ref, "role": node.role, "name": node.name[:200]}
-                checked = re.search(r"\bchecked=(true|false)\b", node.attrs)
-                if value is not None and value != "":
-                    entry["value"] = value[:2000]
-                elif checked:
-                    entry["value"] = "checked" if checked.group(1) == "true" else "unchecked"
-                line = f"{'  ' * depth}- {node.role}"
-                if node.name:
-                    line += " " + json.dumps(node.name[:100], ensure_ascii=False)
-                line += f" [{node.attrs}]{node.extra}"
-                if node.role == "Iframe" and sites.get(id(node)):
-                    line += f" {sites[id(node)]}"
-                if value is not None and value != "":
-                    line += ": " + value[:100]
-                options, total = options_of(node)
-                if options:
-                    entry["options"] = options
-                    if total > len(options):
-                        entry["optionsTotal"] = total
-                    line += " options: " + describe_options(options, total)
-                own = " ".join([node.name, entry.get("value") or "", *(option["label"] for option in options)])
-                controls.append(Control(len(controls), line, entry, node, own, " ".join(recent)[-NEARBY_CHARS:]))
+                site = sites.get(id(node), "") if node.role == "Iframe" else ""
+                build = functools.partial(describe_control, node, value, depth, site)
+                line, entry = build(Cuts())
+                own = " ".join([node.name, entry.get("value") or "",
+                                *(option["label"] for option in entry.get("options") or [])])
+                controls.append(Control(len(controls), line, entry, node, own, " ".join(recent)[-NEARBY_CHARS:], build))
                 recent.clear()
-                render(node.children, depth + 1, "select" if options else inside)
+                render(node.children, depth + 1, "select" if entry.get("options") else inside)
 
         render(roots, 0, None)
         if card_shown:
@@ -1089,10 +1168,10 @@ class PageBrowser:
                 notice = f"[controls matching {label}: showing {len(shown)} of {len(ranked)}]"
             else:
                 notice = f"[controls matching {label}]"
-            tree = "\n".join([notice, *(c.line for c in shown), *hints])
+            tree = "\n".join([notice, *(c.line for c in detail(shown)), *hints])
             return {**page, "tree": tree, "elements": [c.entry for c in shown]}
         if extended:
-            shown = fit(controls, math.inf, EXTENDED_CONTROLS)
+            shown = detail(fit(controls, math.inf, EXTENDED_CONTROLS))
             self.place(shown)
         else:
             shown = fit(controls, CONTROLS_BUDGET)
@@ -1100,10 +1179,14 @@ class PageBrowser:
         if start:
             # From the first control in view on, then back up the page with the room left.
             shown = fit(controls[start:] + controls[start - 1::-1], CONTROLS_BUDGET)
+        if not extended:
+            detail(shown)
         listing = "\n".join(c.line for c in shown) or "(no interactive elements)"
         notices = (f"[controls: showing {len(shown)} of {len(controls)}. {CUT_CONTROLS}]\n"
                    if len(shown) < len(controls) else "")
-        text = "\n".join([unframed(str(state.get("text") or "")), *frame_text])
+        read = unmarked(str(state.get("text") or ""))
+        page_text = unframed(read[:MAX_PAGE_TEXT])
+        text = "\n".join([page_text, *frame_text])
         room = max(MIN_TEXT, TREE_BUDGET - sent(listing) - sent(notices) - sum(sent(h) + 1 for h in hints) - 200)
         begin = min(offset, len(text))
         cut = len(text)
@@ -1113,7 +1196,12 @@ class PageBrowser:
             notices += f"[page text: showing characters {begin}–{cut} of {len(text)}]\n"
         elif cut < len(text):
             notices += f"[page text: showing first {cut} of {len(text)} characters]\n"
-        tree = notices + text[begin:cut] + "\n" + listing + "".join("\n" + hint for hint in hints)
+        shown_text = window(text, begin, cut)
+        if len(read) > MAX_PAGE_TEXT and begin <= len(page_text) <= cut:
+            # The page's own text was cut here too: what it goes on with is set apart in its place.
+            at = len(left_out(text[max(0, begin - CUT_CONTEXT):begin])) + len(page_text) - begin
+            shown_text = shown_text[:at] + left_out(read[MAX_PAGE_TEXT:]) + shown_text[at:]
+        tree = notices + shown_text + "\n" + listing + "".join("\n" + hint for hint in hints)
         return {**page, "tree": tree, "elements": [c.entry for c in shown]}
 
     def place(self, controls: list[Control]) -> None:
@@ -1320,7 +1408,7 @@ class PageBrowser:
         """An alert only informs and OK is its one answer, so it is closed and its message reported.
         Any other dialog asks something: it stays open on the screen for computer_act or the person."""
         kind = str(dialog.get("type") or "")
-        message = str(dialog.get("message") or "")[:300]
+        message = window(unmarked(str(dialog.get("message") or "")), 0, 300)
         quoted = f": {json.dumps(message, ensure_ascii=False)}" if message else ""
         if kind != "alert":
             name = '"Leave site?"' if kind == "beforeunload" else kind
@@ -2151,8 +2239,14 @@ PURCHASE_HELPERS = r"""
     const role = el.getAttribute("role");
     return role === "button" || (!role && isInteractive(el));
   }
-  // Page text is cut by characters, not code units, so a cut never leaves half an emoji.
-  const cut = (text, max) => Array.from(text).slice(0, max).join("");
+  // Page text is cut by characters, not code units, so a cut never leaves half an emoji. What the cut
+  // left out comes set apart, as the snapshot's cuts send it (see CUT_OPEN), so the server can hide a
+  // secret the cut split.
+  const cut = (text, max) => {
+    const chars = Array.from(text.replace(/[\uE000\uE001]/g, ""));
+    if (chars.length <= max) return chars.join("");
+    return `${chars.slice(0, max).join("")}\uE000${chars.slice(max, max + 2000).join("")}\uE001`;
+  };
   // What the card shows: the button's text, and the amount the button names or else the page's total.
   // `words`: everything the control says, so an amount only its aria label names is the one shown.
   function shownPurchase(reason, label, words = [label]) {
@@ -2815,7 +2909,7 @@ def run_on_display(command: str, args: dict[str, Any], port: int) -> int:
             downloads = None
         if note:
             result["note"] = " ".join(filter(None, [result.get("note"), note]))
-        print(json.dumps({**result, **({"downloads": saved} if saved else {})}))
+        print(reply({**result, **({"downloads": saved} if saved else {})}))
         return 0  # Structured failures preserve partial action progress.
     except Exception as exc:  # noqa: BLE001
         if downloads:
@@ -2837,4 +2931,6 @@ def run_on_display(command: str, args: dict[str, Any], port: int) -> int:
 
 
 if __name__ == "__main__":
+    # A page can hold an unpaired surrogate, which UTF-8 cannot carry.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
     sys.exit(run(sys.argv))

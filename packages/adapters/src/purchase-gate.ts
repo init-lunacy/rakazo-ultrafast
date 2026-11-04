@@ -1,6 +1,6 @@
 import { getLogger } from "@rakazo/logging";
 import type { FleetCardSummary } from "./approval-ask.js";
-import { redactConnectorPayload } from "./connector-safety.js";
+import { redactBrowserResult } from "./connector-safety.js";
 import { cardName } from "./fleet-tools.js";
 import type { RunContext } from "./run-context.js";
 
@@ -25,8 +25,7 @@ export type PurchaseApproval = {
 const SITE = /^[\w.[\]:-]{0,253}$/;
 // Zero-width, bidirectional and tag characters would let a page show one thing and be read as another.
 const INVISIBLE = /[\u{E0000}-\u{E007F}​-‏⁠-⁤‪-‮⁦-⁩﻿]/gu;
-const pageText = (text: string, max: number) =>
-  Array.from(text.replace(INVISIBLE, "").replace(/\s+/g, " ").trim()).slice(0, max).join("");
+const pageText = (text: string) => text.replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
 
 /** A purchase approval as the persisted request holds it, or nothing when it is not one. */
 export function purchaseApprovalOf(value: unknown): PurchaseApproval | undefined {
@@ -199,9 +198,13 @@ export async function detectPurchase(
     found = { ...unchecked, steps: [] };
   }
   if (!found) return undefined;
-  // Page text is stored with the approval: a value the run must keep secret never goes with it.
+  // Page text is stored with the approval: a value the run must keep secret never goes with it. It is
+  // cut only once redacted, and the page browser's own cut sends what it left out, so a secret either
+  // cut split is still found.
   const shown = (text: string, max: number) =>
-    String(redactConnectorPayload(pageText(text, max), ctx.secrets));
+    Array.from(String(redactBrowserResult(pageText(text), ctx.secrets)))
+      .slice(0, max)
+      .join("");
   return {
     steps: found.steps,
     site: found.site,

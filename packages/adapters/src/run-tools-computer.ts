@@ -13,7 +13,6 @@ import {
   browserResultForModel,
   browserSnapshotFromTool,
   browserTabsFromTool,
-  redactBrowserResult,
 } from "./browser-tools.js";
 import { BACKGROUND_WORK_LAUNCH } from "./computer-idle.js";
 import {
@@ -32,6 +31,7 @@ import {
   unchangedVisualLoopToolResult,
   unchangedVisualStreakAfterPageBrowser,
 } from "./computer-tools.js";
+import { redactBrowserResult } from "./connector-safety.js";
 import {
   desktopGuardApplies,
   desktopProtectionGuardMessage,

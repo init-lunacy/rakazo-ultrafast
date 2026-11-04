@@ -590,15 +590,40 @@ export function redactSecrets(value: string, secrets: readonly string[]): string
 
 /** Redacts `text` as the continuation of `before`, so a value split across the two is hidden too. */
 export function redactSecretsAfter(before: string, text: string, secrets: string[]): string {
-  const value = before + text;
+  return redactShownSecrets(
+    [
+      [before, false],
+      [text, true],
+    ],
+    secrets,
+  );
+}
+
+/**
+ * The shown parts of a text, in order, with what protected values cover redacted. The parts are
+ * matched as one text, so a value that runs from a shown part into one left out, such as the text a
+ * cut removed, is hidden where it shows.
+ */
+export function redactShownSecrets(
+  parts: ReadonlyArray<readonly [text: string, shown: boolean]>,
+  secrets: readonly string[],
+): string {
+  const value = parts.map(([text]) => text).join("");
+  const ranges = redactedRanges(value, secrets);
   let output = "";
-  let offset = before.length;
-  for (const [start, end] of redactedRanges(value, secrets)) {
-    if (end <= offset) continue;
-    output += `${value.slice(offset, Math.max(start, offset))}[redacted]`;
-    offset = end;
+  let at = 0;
+  for (const [text, shown] of parts) {
+    const end = at + text.length;
+    let offset = at;
+    for (const [start, stop] of shown ? ranges : []) {
+      if (stop <= offset || start >= end) continue;
+      output += `${value.slice(offset, Math.max(start, offset))}[redacted]`;
+      offset = Math.min(stop, end);
+    }
+    if (shown) output += value.slice(offset, end);
+    at = end;
   }
-  return output + value.slice(offset);
+  return output;
 }
 
 export function containsSecret(value: unknown, secrets: string[]): boolean {

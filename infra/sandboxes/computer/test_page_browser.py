@@ -2428,21 +2428,72 @@ class PageTextTest(unittest.TestCase):
     def test_reads_long_page_text_on_from_an_offset_each_window_saying_where_it_ends(self):
         text = "a" * 9000 + " MIDDLE " + "b" * 9000 + " LATE"
         browser = FakeAgentBrowser(tree='- button "Save" [ref=e8]\n', state={"text": text}, sources={})
-        first = self.snapshot(browser)["tree"]
+        first = helper.HIDDEN.sub("", self.snapshot(browser)["tree"])
         end = int(first.split("showing first ")[1].split(" ")[0])
         self.assertTrue(first.startswith(f"[page text: showing first {end} of {len(text)} characters]\n"))
         self.assertNotIn("LATE", first)
-        rest = self.snapshot(browser, text_offset=end)["tree"]
+        rest = helper.HIDDEN.sub("", self.snapshot(browser, text_offset=end)["tree"])
         self.assertEqual(rest.split("\n")[0][:len(f"[page text: showing characters {end}–")],
                          f"[page text: showing characters {end}–")
         self.assertIn("button \"Save\"", rest)
-        last = self.snapshot(browser, text_offset=len(text) - 4)["tree"]
+        last = helper.HIDDEN.sub("", self.snapshot(browser, text_offset=len(text) - 4)["tree"])
         self.assertTrue(last.startswith(f"[page text: showing characters {len(text) - 4}–{len(text)} of {len(text)}]\nLATE"))
 
     def test_a_short_page_has_no_text_notice_and_an_offset_must_be_a_whole_number(self):
         self.assertTrue(self.snapshot(FakeAgentBrowser())["tree"].startswith("Portal\nWelcome back\n"))
         with self.assertRaises(ValueError):
             self.snapshot(FakeAgentBrowser(), text_offset="0); alert(1)")
+
+    def test_each_cut_keeps_the_text_it_left_out_set_apart_so_a_secret_it_splits_can_be_found(self):
+        # The server hides a run secret only where it reads all of it, so the text next to a cut comes
+        # along, set apart, for the server to match against and drop.
+        secret = "sk-live-0123456789abcdef"
+        filler = "a" * 9000 + " " + "-" * len(secret) + " " + "b" * 9000
+        field = f'- textbox "Key" [ref=e8]: {"x" * 95}{secret}\n'
+        end = int(self.snapshot(FakeAgentBrowser(tree=field, state={"text": filler}, sources={}))["tree"]
+                  .split("showing first ")[1].split(" ")[0])
+        # The first window ends inside the secret; a window read on from an offset starts inside it.
+        for start, offset in ((end - 3, 0), (9001, 9002)):
+            text = filler[:start] + secret + filler[start + len(secret):]
+            browser = FakeAgentBrowser(tree=field, state={"text": text}, sources={})
+            result = self.snapshot(browser, text_offset=offset)
+            tree = result["tree"]
+            shown = helper.HIDDEN.sub("", tree)
+            whole = tree.replace(helper.CUT_OPEN, "").replace(helper.CUT_CLOSE, "")
+            # What is shown is cut where it was before: part of the secret in the text, and in the field's value.
+            self.assertNotIn(secret, shown)
+            self.assertIn(secret[:3] if offset == 0 else secret[1:], shown)
+            self.assertTrue(shown.endswith(f': {"x" * 95}{secret[:5]}'))
+            # Read whole, each cut runs on, so the secret is there to find.
+            self.assertEqual(whole.count(secret), 2)
+            self.assertEqual(result["elements"][0]["value"], f'{"x" * 95}{secret}')
+        # The most page text a snapshot reads ends inside the secret.
+        text = "a" * (helper.MAX_PAGE_TEXT - 5) + secret + " after"
+        tree = self.snapshot(FakeAgentBrowser(state={"text": text}), text_offset=helper.MAX_PAGE_TEXT - 100)["tree"]
+        self.assertIn(f"a{secret[:5]}\n", helper.HIDDEN.sub("", tree))
+        self.assertIn(f"a{secret} after", tree.replace(helper.CUT_OPEN, "").replace(helper.CUT_CLOSE, ""))
+
+    def test_text_set_apart_has_a_bound_so_a_long_page_still_fits_the_reply(self):
+        # The decider's extended view of a listing with long names, values and options in a script that
+        # takes three bytes a character: what is set apart stays within its budget, and the reply fits.
+        name, value, option = "长" * 300, "值" * 105, "选" * 85
+        tree = "".join(f'- link "{name} {n}" [ref=e{2 * n}]\n- combobox "Pick {n}" [ref=e{2 * n + 1}]: {value}\n'
+                       f'  - option "{option} {n}"\n' for n in range(1, 121))
+        result = self.snapshot(FakeAgentBrowser(tree=tree, state={"text": "页" * 30000}, sources={}), extended=True)
+        self.assertEqual(len(result["elements"]), helper.EXTENDED_CONTROLS)
+        printed = helper.reply(result)
+        hidden = sum(len(span) - 2 for span in helper.HIDDEN.findall(printed))
+        self.assertLessEqual(hidden, helper.HIDDEN_BUDGET + 3 * helper.CUT_CONTEXT)
+        self.assertLess(len(printed.encode()), 400 * 1024)
+        # A cut within the budget sets apart what it left out; past it, a cut shows nothing of what it cut.
+        self.assertTrue(result["elements"][0]["name"].startswith(name[:200] + helper.CUT_OPEN))
+        self.assertEqual(result["elements"][-2]["name"], "…")
+        self.assertEqual(helper.HIDDEN.sub("", result["elements"][-1]["value"]), value)
+
+    def test_a_page_cannot_set_its_own_text_apart(self):
+        text = f"Portal {helper.CUT_OPEN}hidden{helper.CUT_CLOSE} text"
+        tree = self.snapshot(FakeAgentBrowser(state={"text": text}))["tree"]
+        self.assertTrue(tree.startswith("Portal hidden text\n"))
 
     def test_the_extended_view_lists_more_controls_with_their_boxes_and_no_budget(self):
         controls = "".join(f'- button "Action number {n} with a long name" [ref=e{n}]\n' for n in range(1, 300))

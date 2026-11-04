@@ -10,11 +10,10 @@ import {
   browserSnapshotFromTool,
   browserTabsFromTool,
   parseBrowserActions,
-  redactBrowserResult,
 } from "./browser-tools.js";
 import { builtinAgentTools } from "./builtin-tools.js";
 import { ComputerBrowserProvider } from "./computer-browser.js";
-import { redactConnectorPayload } from "./connector-safety.js";
+import { redactBrowserResult, redactConnectorPayload } from "./connector-safety.js";
 import { FakeBrowserProvider } from "./fake-browser.js";
 import { RunBrowserTabs } from "./run-browser-tabs.js";
 import { lazyRunComputer } from "./run-computer.js";

@@ -13,7 +13,7 @@ import { MAX_BROWSER_UPLOAD_FILES } from "@rakazo/adapter-kit";
 import type { PurchaseCardField } from "@rakazo/contracts";
 import { PURCHASE_CARD_FIELDS } from "@rakazo/contracts";
 import { getLogger } from "@rakazo/logging";
-import { redactConnectorPayload } from "./connector-safety.js";
+import { redactBrowserResult } from "./connector-safety.js";
 import type { PageDecisionChainResult } from "./page-decision-chain.js";
 import { normalizeGoal, readPage, runPageDecisionChain } from "./page-decision-chain.js";
 import { TOOL_RESULT_TEXT_LIMIT } from "./pi-runtime-limits.js";
@@ -632,19 +632,6 @@ export function parseBrowserActions(value: unknown): BrowserActInput[] {
     }
     return { kind, ref };
   });
-}
-
-/**
- * Page tool results with the run's secrets taken out. A snapshot writes control names and values as
- * quoted strings, so a secret with a quote, a backslash or a line break reads differently there:
- * hide it in that form too.
- */
-export function redactBrowserResult<T>(result: T, secrets: string[]): unknown {
-  const forms = secrets.flatMap((secret) => {
-    const quoted = JSON.stringify(secret).slice(1, -1);
-    return quoted === secret ? [secret] : [secret, quoted];
-  });
-  return redactConnectorPayload(result, forms);
 }
 
 /**

@@ -246,6 +246,30 @@ describe("runPageDecisionChain", () => {
     expect(decider.requests[0]?.excerpt).not.toContain("fake-");
   });
 
+  // The page browser sends the text its own cuts left out set apart; the decider never reads it.
+  it("scrubs a secret the page browser's cut split, and drops the text set apart", async () => {
+    const { browser } = await onForm();
+    const decider = new FakePageDecider({ decisions: [{ goalMet: 0.99 }] });
+    await runPageDecisionChain({
+      browser,
+      decider,
+      computer,
+      context,
+      goal: "read it",
+      snapshot: {
+        url: "https://example.test/form",
+        title: "Signup",
+        tree: "\uE000Key: fake-r\uE001un-secret is live",
+        elements: [{ ref: "e1", role: "button", name: "Copy fake-run\uE000-secret\uE001" }],
+      },
+      redactions: () => ["fake-run-secret"],
+    });
+    const sent = JSON.stringify(decider.requests[0]);
+    expect(decider.requests[0]?.excerpt).toBe("[redacted] is live");
+    expect(decider.requests[0]?.elements[0]?.name).toBe("Copy [redacted]");
+    expect(sent).not.toMatch(/Key|un-sec|fake-run|\\ue00/i);
+  });
+
   // Refs are renumbered on every snapshot, so "did not change the page" has to
   // be judged, and remembered, by what the element is rather than by its ref.
   it("stops clicking an element that does nothing", async () => {

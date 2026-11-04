@@ -13,7 +13,7 @@ import type {
 import { PAGE_DECISION_MAX_EXCERPT_CHARS } from "@rakazo/adapter-kit";
 import { DEFAULT_PAGE_DECISION_THRESHOLDS, decidePageAction } from "@rakazo/core";
 import { getLogger } from "@rakazo/logging";
-import { redactConnectorPayload } from "./connector-safety.js";
+import { redactBrowserResult } from "./connector-safety.js";
 
 const MAX_GOAL_CHARS = 400;
 const EMPTY: PageDecision = { candidates: [], goalMet: 0, stuck: 0, blocked: 0 };
@@ -111,17 +111,14 @@ function pageForDecider(
   snapshot: BrowserSnapshotResult,
   secrets: string[],
 ): Pick<PageDecisionRequest, "elements" | "excerpt" | "url" | "title"> {
-  const page = redactConnectorPayload(
-    {
-      elements: snapshot.elements.map(({ value: _value, ...element }) => element),
-      excerpt: treeWithout(snapshot, false),
-      url: snapshot.url,
-      title: snapshot.title,
-    },
-    secrets,
-  ) as Pick<PageDecisionRequest, "elements" | "excerpt" | "url" | "title">;
+  const page = redactBrowserResult(snapshot, secrets) as BrowserSnapshotResult;
   // Cut only after scrubbing: a secret split by the cut would no longer match.
-  return { ...page, excerpt: page.excerpt.slice(0, PAGE_DECISION_MAX_EXCERPT_CHARS) };
+  return {
+    elements: page.elements.map(({ value: _value, ...element }) => element),
+    excerpt: treeWithout(page, false).slice(0, PAGE_DECISION_MAX_EXCERPT_CHARS),
+    url: page.url,
+    title: page.title,
+  };
 }
 
 /** One viewport capture for a seeing decider, or nothing. Never throws. */
