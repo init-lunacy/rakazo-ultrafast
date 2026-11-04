@@ -439,6 +439,19 @@ it("forwards a snapshot's query", async () => {
   expect(JSON.parse(mock.stdin.join(""))).toEqual(body);
 });
 
+it("forwards a snapshot's whole-number text offset and refuses any other", async () => {
+  const body = { command: "snapshot", textOffset: 6000 };
+  expect(await (await browserRequest(body)).json()).toMatchObject({ ok: true });
+  expect(JSON.parse(mock.stdin.join(""))).toEqual(body);
+  mock.exec.mockClear();
+  for (const textOffset of [-1, 1.5, "6000"]) {
+    expect(
+      (await browserRequest({ command: "snapshot", textOffset })).status,
+    ).toBeGreaterThanOrEqual(400);
+  }
+  expect(mock.exec).not.toHaveBeenCalled();
+});
+
 it.each(["", "x".repeat(1025), 7])(
   "rejects an invalid download folder before running commands: %j",
   async (downloads) => {

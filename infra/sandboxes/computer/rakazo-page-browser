@@ -808,7 +808,10 @@ class PageBrowser:
             if load:
                 load.close()
 
-    def snapshot(self, settle: float | None = None, query: str | None = None) -> dict[str, Any]:
+    def snapshot(self, settle: float | None = None, query: str | None = None,
+                 text_offset: Any = 0) -> dict[str, Any]:
+        """The page as the bot reads it. Page text reads on from text_offset, as much as fits beside the controls."""
+        offset = max(0, int(text_offset or 0))
         settled = self.settle(SETTLE_SECONDS if settle is None else settle)
         state_result, snap = self.ab.batch([["eval", PAGE_STATE], ["snapshot"]])
         state = state_result.get("result") or {}
@@ -908,12 +911,15 @@ class PageBrowser:
                    if len(shown) < len(controls) else "")
         text = "\n".join([unframed(str(state.get("text") or "")), *frame_text])
         room = max(MIN_TEXT, TREE_BUDGET - sent(listing) - sent(notices) - sum(sent(h) + 1 for h in hints) - 200)
+        begin = min(offset, len(text))
         cut = len(text)
-        while cut > 0 and sent(text[:cut]) > room:
-            cut = int(cut * 0.9)
-        if cut < len(text):
+        while cut > begin and sent(text[begin:cut]) > room:
+            cut = begin + int((cut - begin) * 0.9)
+        if begin > 0:
+            notices += f"[page text: showing characters {begin}–{cut} of {len(text)}]\n"
+        elif cut < len(text):
             notices += f"[page text: showing first {cut} of {len(text)} characters]\n"
-        tree = notices + text[:cut] + "\n" + listing + "".join("\n" + hint for hint in hints)
+        tree = notices + text[begin:cut] + "\n" + listing + "".join("\n" + hint for hint in hints)
         return {**page, "tree": tree, "elements": [c.entry for c in shown]}
 
     def view_start(self, controls: list[Control]) -> int:
@@ -2476,7 +2482,9 @@ def run(argv: list[str]) -> int:
             result = page.purchase_check(args)
         elif command == "snapshot":
             query = args.get("query")
-            result = page.snapshot(query=query.strip()[:200] if isinstance(query, str) and query.strip() else None)
+            # Page text read on from an offset only when asked for.
+            result = page.snapshot(query=query.strip()[:200] if isinstance(query, str) and query.strip() else None,
+                                   **({"text_offset": args["textOffset"]} if args.get("textOffset") else {}))
         else:
             actions = args.get("actions")
             if not isinstance(actions, list):

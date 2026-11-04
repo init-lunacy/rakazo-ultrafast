@@ -135,10 +135,19 @@ export async function browserSnapshotFromTool(
   options: PageToolOptions = {},
 ) {
   const query = typeof args.query === "string" ? args.query.trim().slice(0, MAX_QUERY) : "";
+  const textOffset = args.textOffset ?? 0;
+  if (typeof textOffset !== "number" || !Number.isSafeInteger(textOffset) || textOffset < 0) {
+    return refusedInput("textOffset must be a whole number of characters, 0 or more.");
+  }
   try {
     const result = await browser.snapshot(
       computer,
-      { ...(query ? { query } : {}), downloads: options.downloads?.folder, signal: context.signal },
+      {
+        ...(query ? { query } : {}),
+        ...(textOffset ? { textOffset } : {}),
+        downloads: options.downloads?.folder,
+        signal: context.signal,
+      },
       context,
     );
     return formatBrowserResult(withBotPaths(result, options), options);

@@ -139,6 +139,32 @@ describe("browser tools", () => {
     ]);
   });
 
+  it("passes a snapshot's text offset on and refuses one that is not a whole number", async () => {
+    const commands: unknown[] = [];
+    const browser = new ComputerBrowserProvider({
+      liveDriver: async (_computer, request) => {
+        commands.push(request);
+        return {
+          ok: true,
+          url: "https://shop.example.test/",
+          title: "Shop",
+          tree: "",
+          elements: [],
+        };
+      },
+    });
+    const live: ComputerRef = { id: "c1", botId: "b1", kind: "docker", providerRef: "c1" };
+    await browserSnapshotFromTool(browser, live, context, { textOffset: 6000 });
+    for (const textOffset of [-1, 1.5, "6000"]) {
+      expect(await browserSnapshotFromTool(browser, live, context, { textOffset })).toEqual({
+        ok: false,
+        uncertain: false,
+        error: "textOffset must be a whole number of characters, 0 or more.",
+      });
+    }
+    expect(commands).toEqual([{ command: "snapshot", textOffset: 6000 }]);
+  });
+
   it("sends a navigation that brought no page as it is", async () => {
     const browser = new ComputerBrowserProvider({
       liveDriver: async () => ({ ok: true, url: "https://shop.example.test/", title: "Shop" }),

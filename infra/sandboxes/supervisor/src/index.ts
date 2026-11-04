@@ -557,6 +557,7 @@ app.post("/computers/:id/browser", async (c) => {
       z.object({
         command: z.literal("snapshot"),
         query: z.string().max(200).optional(),
+        textOffset: z.number().int().nonnegative().max(100_000_000).optional(),
         downloads: downloadFolder,
       }),
       z.object({

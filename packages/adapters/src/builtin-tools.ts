@@ -354,6 +354,12 @@ export const builtinAgentTools: ConnectorTool[] = [
       type: "object",
       properties: {
         query: { type: "string", maxLength: 200 },
+        textOffset: {
+          type: "integer",
+          minimum: 0,
+          description:
+            "Read page text from this character on: where a cut-off snapshot's text ended.",
+        },
       },
     },
     readOnly: true,

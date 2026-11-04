@@ -1089,6 +1089,8 @@ export interface BrowserNavigateResult {
 export interface BrowserSnapshotRequest {
   /** Words to find controls by anywhere on the page, such as "newsletter signup". */
   query?: string;
+  /** Character of the page text to start from, where a cut-off snapshot's text ended. */
+  textOffset?: number;
   /** Folder in the computer's home that a PDF the tab shows is saved to; without it, none is saved. */
   downloads?: string;
   signal?: AbortSignal;
@@ -1233,7 +1235,7 @@ export interface BrowserPurchaseCheckResult {
 /** A sandbox must route these commands through its owned screen, never generic host execution. */
 export type PageBrowserCommand =
   | { command: "navigate"; url: string; downloads?: string }
-  | { command: "snapshot"; query?: string; downloads?: string }
+  | { command: "snapshot"; query?: string; textOffset?: number; downloads?: string }
   | { command: "act"; actions: BrowserActStep[]; downloads?: string }
   | {
       command: "purchase_check";

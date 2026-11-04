@@ -145,6 +145,7 @@ export class ComputerBrowserProvider implements BrowserProvider {
       {
         command: "snapshot",
         ...(request.query ? { query: request.query } : {}),
+        ...(request.textOffset ? { textOffset: request.textOffset } : {}),
         downloads: request.downloads,
       },
       context,

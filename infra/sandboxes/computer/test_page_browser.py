@@ -278,6 +278,23 @@ class SnapshotTest(unittest.TestCase):
         for element in result["elements"]:
             self.assertIn(f"[ref={element['ref']}]", result["tree"])
 
+    def test_reads_long_page_text_on_from_an_offset(self):
+        text = "a" * 9000 + " MIDDLE " + "b" * 9000 + " LATE"
+        browser = FakeAgentBrowser(tree='- button "Save" [ref=e8]\n', state={"text": text}, sources={})
+        with patch.object(helper.time, "sleep"), patch.object(secrets, "payment_frame_hints", return_value=(False, None)):
+            first = page(browser).snapshot(0.0)["tree"]
+            end = int(first.split("showing first ")[1].split(" ")[0])
+            rest = page(browser).snapshot(0.0, text_offset=end)["tree"]
+            last = page(browser).snapshot(0.0, text_offset=len(text) - 4)["tree"]
+            with self.assertRaises(ValueError):
+                page(browser).snapshot(0.0, text_offset="0); alert(1)")
+        self.assertNotIn("LATE", first)
+        self.assertTrue(rest.startswith(f"[page text: showing characters {end}–"))
+        self.assertIn(text[end:end + 100], rest)
+        self.assertIn('- button "Save" [ref=e8]', rest)
+        self.assertLessEqual(helper.sent(rest), helper.TREE_BUDGET)
+        self.assertTrue(last.startswith(f"[page text: showing characters {len(text) - 4}–{len(text)} of {len(text)}]\nLATE"))
+
     def long_page(self):
         stories = "".join(f'- heading "Story {n}" [level=2, ref=h{n}]\n- link "Read story {n}" [ref=e{n}]\n'
                           for n in range(1, 400))
@@ -967,6 +984,18 @@ class ActTest(unittest.TestCase):
                 patch("builtins.print"):
             helper.run(["rakazo-page-browser", "snapshot"])
         snapshot.assert_called_once_with(query="zip")
+
+    def test_the_snapshot_command_passes_a_text_offset_on(self):
+        with patch.dict(os.environ, {"RAKAZO_CDP_PORT": "1", "RAKAZO_BROWSER_ARGS_STDIN": "1"}), \
+                patch.object(helper, "wait_for_cdp"), \
+                patch.object(helper, "read_stdin_line", return_value='{"command": "snapshot", "textOffset": 6000}'), \
+                patch.object(helper, "http_get_json", return_value=[{"type": "page", "id": "tab-1",
+                                                                      "url": "https://portal.example.test/"}]), \
+                patch.object(helper, "AgentBrowser"), \
+                patch.object(helper.PageBrowser, "snapshot", return_value={"ok": True}) as snapshot, \
+                patch("builtins.print"):
+            helper.run(["rakazo-page-browser", "snapshot"])
+        snapshot.assert_called_once_with(query=None, text_offset=6000)
 
     def test_uploads_only_files_inside_the_trusted_roots(self):
         with tempfile.TemporaryDirectory() as home:
