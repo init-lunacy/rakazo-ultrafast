@@ -230,6 +230,20 @@ describe("purchase detection for the page tools", () => {
     expect(purchase?.label).not.toContain("4242424242424242");
   });
 
+  // The page browser cuts a label at 80 characters and sends what it cut set apart.
+  it("hides a secret the label's cut split, and drops what the cut left out", async () => {
+    const label = `Pay ${"x".repeat(70)} 4242424242424242`;
+    const check = vi.fn(async () => ({
+      purchase: { ...found, label: `${label.slice(0, 80)}\uE000${label.slice(80)} now\uE001` },
+    }));
+    const ctx = contextWith(check as never, { secrets: ["4242424242424242"] });
+    const purchase = await detectPurchase(ctx, "browser_act", {
+      actions: [{ kind: "click", ref: "e1" }],
+    });
+    expect(purchase?.label).toBe(`Pay ${"x".repeat(70)} [redacted]`.slice(0, 80));
+    expect(purchase?.label).not.toMatch(/4242|now|\uE000/);
+  });
+
   it("keeps only the page's visible words and bounds them", async () => {
     const purchase = await detectPurchase(
       contextWith(async () => ({ purchase: found })),

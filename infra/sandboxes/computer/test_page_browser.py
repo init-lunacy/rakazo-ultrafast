@@ -278,6 +278,46 @@ class SnapshotTest(unittest.TestCase):
         for element in result["elements"]:
             self.assertIn(f"[ref={element['ref']}]", result["tree"])
 
+    def test_each_cut_keeps_the_text_it_left_out_set_apart_so_a_secret_it_splits_can_be_found(self):
+        # The server hides a run secret only where it reads all of it, so the text next to a cut comes
+        # along, set apart, for the server to match against and drop.
+        secret = "sk-live-0123456789abcdef"
+        filler = "a" * 9000 + " " + "-" * len(secret) + " " + "b" * 9000
+        field = f'- textbox "Key" [ref=e8]: {"x" * 95}{secret}\n'
+        result, _ = self.snapshot(FakeAgentBrowser(tree=field, state={"text": filler}, sources={}))
+        end = int(result["tree"].split("showing first ")[1].split(" ")[0])
+        text = filler[:end - 20] + secret + filler[end - 20 + len(secret):]
+        result, _ = self.snapshot(FakeAgentBrowser(tree=field, state={"text": text}, sources={}), (False, None))
+        tree = result["tree"]
+        shown = helper.HIDDEN.sub("", tree)
+        whole = tree.replace(helper.CUT_OPEN, "").replace(helper.CUT_CLOSE, "")
+        # What is shown is cut where it was before: part of the secret in the text, and in the field's value.
+        self.assertNotIn(secret, shown)
+        self.assertIn(f"b{secret[:20]}\n", shown)
+        self.assertTrue(shown.endswith(f': {"x" * 95}{secret[:5]}'))
+        # Read whole, each cut runs on, so the secret is there to find.
+        self.assertEqual(whole.count(secret), 2)
+        self.assertEqual(result["elements"][0]["value"], f'{"x" * 95}{secret}')
+
+    def test_text_set_apart_has_a_bound_so_a_long_page_still_fits_the_reply(self):
+        # A page of long names, values and options in a script that takes three bytes a character: what is
+        # set apart stays within its budget, and the reply fits.
+        name, value, option = "长" * 3000, "值" * 3000, "选" * 3000
+        tree = "".join(f'- combobox "{name} {n}" [ref=e{n}]: {value}\n  - option "{option} {n}"\n' for n in range(1, 81))
+        result, _ = self.snapshot(FakeAgentBrowser(tree=tree, state={"text": "页" * 30000}, sources={}), (False, None))
+        printed = helper.reply(result)
+        hidden = sum(len(span) - 2 for span in helper.HIDDEN.findall(printed))
+        self.assertLessEqual(hidden, helper.HIDDEN_BUDGET + 2 * helper.CUT_CONTEXT)
+        self.assertLess(len(printed.encode()), 400 * 1024)
+        # A cut within the budget sets apart what it left out; past it, a cut shows nothing of what it cut.
+        self.assertTrue(result["elements"][0]["name"].startswith(name[:200] + helper.CUT_OPEN))
+        self.assertEqual(result["elements"][-1]["name"], "…")
+
+    def test_a_page_cannot_set_its_own_text_apart(self):
+        text = f"Portal {helper.CUT_OPEN}hidden{helper.CUT_CLOSE} text"
+        result, _ = self.snapshot(FakeAgentBrowser(state={"text": text}))
+        self.assertTrue(result["tree"].startswith("Portal hidden text\n"))
+
     def long_page(self):
         stories = "".join(f'- heading "Story {n}" [level=2, ref=h{n}]\n- link "Read story {n}" [ref=e{n}]\n'
                           for n in range(1, 400))

@@ -17,9 +17,9 @@ import {
   browserNavigateFromTool,
   browserResultForModel,
   browserSnapshotFromTool,
-  redactBrowserResult,
 } from "./browser-tools.js";
 import { BACKGROUND_WORK_LAUNCH } from "./computer-idle.js";
+import { redactBrowserResult } from "./connector-safety.js";
 import {
   displayBotWorkspacePath,
   resolveBotUploadPath,

@@ -8,11 +8,10 @@ import {
   browserResultForModel,
   browserSnapshotFromTool,
   parseBrowserActions,
-  redactBrowserResult,
 } from "./browser-tools.js";
 import { builtinAgentTools } from "./builtin-tools.js";
 import { ComputerBrowserProvider } from "./computer-browser.js";
-import { redactConnectorPayload } from "./connector-safety.js";
+import { redactBrowserResult, redactConnectorPayload } from "./connector-safety.js";
 import { FakeBrowserProvider } from "./fake-browser.js";
 import { filterPageBrowserTools, PAGE_BROWSER_TOOL_NAMES } from "./run-tool-selection.js";
 

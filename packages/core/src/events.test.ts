@@ -14,6 +14,7 @@ import {
   projectMessages,
   redactSecrets,
   redactSecretsAfter,
+  redactShownSecrets,
   reduceLiveMessageBlocks,
   responseStreamingEnabled,
   runFailureError,
@@ -879,6 +880,22 @@ describe("redactSecretsAfter", () => {
     );
     expect(redactSecretsAfter("hunterabcxyz", " and abc", ["hunterabcxyz"])).toBe(" and abc");
     expect(redactSecretsAfter("", "key hunterabcxyz", ["hunterabcxyz"])).toBe("key [redacted]");
+  });
+});
+
+describe("redactShownSecrets", () => {
+  it("keeps only the shown parts and hides a value wherever it runs into a part left out", () => {
+    const shown = (...parts: Array<[string, boolean]>) =>
+      redactShownSecrets(parts, ["hunterabcxyz"]);
+    expect(shown(["The token is hunter", false], ["abcxyz saved.", true])).toBe(
+      "[redacted] saved.",
+    );
+    expect(shown(["key: hunt", true], ["erabcxyz now", false])).toBe("key: [redacted]");
+    expect(shown(["a", false], ["b hunterab", true], ["c", false], ["xyz", true])).toBe(
+      "b [redacted][redacted]",
+    );
+    expect(shown(["hunterabcxyz", false], [" plain", true])).toBe(" plain");
+    expect(shown(["left out", false], ["shown", true])).toBe("shown");
   });
 });
 

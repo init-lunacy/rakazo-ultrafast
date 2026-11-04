@@ -77,6 +77,69 @@ describe("page tools hide the run's secrets, also where a snapshot quotes them",
   });
 });
 
+describe("page tools hide a secret a cut in the page's text splits", () => {
+  const key = "sk-live-0123456789abcdef";
+  // As the computer's page browser sends page text cut inside the key, and a field's value cut
+  // inside it: the text each cut leaves out comes set apart, for the server alone.
+  const hide = (text: string) => `\uE000${text}\uE001`;
+  const value = `${key.slice(0, 5)}${hide(key.slice(5))}`;
+  const tree = `[page text: showing first 15 of 9100 characters]\nYour key: ${value}${hide(" is live.")}\n- textbox "Key" [ref=e8]: ${value}`;
+
+  async function read(name: string, secrets: string[]) {
+    const browser = new ComputerBrowserProvider({
+      liveDriver: async () => ({
+        ok: true,
+        completed: 1,
+        url: "https://keys.example/",
+        title: "Keys",
+        tree,
+        elements: [{ ref: "e8", role: "textbox", name: "Key", value }],
+      }),
+    });
+    const ctx = {
+      deps: { prisma: { taughtSkill: { findFirst: async () => null } } },
+      run: { spaceId: "space", botId: "b1" },
+      bot: { id: "b1" },
+      context,
+      computer: {
+        heldForTakeover: false,
+        graphicalToolsAllowed: false,
+        mode: "private",
+        checkpoint: { markDirty: () => {} },
+        get: async () => ({ ...computer, kind: "docker" }),
+      },
+      tools: { disabled: new Set<string>() },
+      providers: { browser },
+      secrets: new Set(secrets),
+      state: { screen: { unchangedVisualStreak: { count: 0 } } },
+    };
+    const args =
+      name === "browser_act"
+        ? { actions: [{ kind: "click", ref: "e8" }] }
+        : { url: "https://keys.example/" };
+    const call = { name, args, finish: async (result: unknown) => result };
+    const result = (await pageBrowserTool(ctx as never, call as never)) as {
+      content?: Array<{ text: string }>;
+      details?: unknown;
+    };
+    return `${result.content?.map((part) => part.text).join("") ?? ""}${JSON.stringify(result.details ?? result)}`;
+  }
+
+  it.each(["browser_snapshot", "browser_navigate", "browser_act"])("%s", async (name) => {
+    const seen = await read(name, [key]);
+    expect(seen).not.toContain(key.slice(0, 5));
+    expect(seen).not.toContain("is live");
+    expect(seen).toContain("Your key: [redacted]\\n");
+    expect(seen).toContain(": [redacted]");
+    // Without secrets, the model reads only what each cut kept.
+    const plain = await read(name, []);
+    expect(plain).toContain(`Your key: ${key.slice(0, 5)}\\n`);
+    expect(plain).toContain(`: ${key.slice(0, 5)}`);
+    expect(plain).not.toContain("is live");
+    expect(plain).not.toMatch(/\uE000|\uE001|\\ue00[01]/i);
+  });
+});
+
 describe("page tools save a page's file downloads in the calling bot's own folder", () => {
   // A saved name never has a backslash: the helper turns one into an underscore.
   const nameSecret = 'zq"xv-mk';

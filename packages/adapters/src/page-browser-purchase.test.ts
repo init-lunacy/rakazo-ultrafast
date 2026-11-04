@@ -395,9 +395,11 @@ describe("amounts and labels as the card shows them", () => {
     const { intent } = page(
       `<form><input autocomplete="cc-number"><button name="go">${label}</button></form>`,
     );
-    const shown = intent("go")!.label;
-    expect(Array.from(shown)).toHaveLength(80);
-    expect(shown.endsWith("😀")).toBe(true);
+    // What the cut left out comes set apart, for the server's redaction alone.
+    const [shown, left] = intent("go")!.label.split("\uE000");
+    expect(left).toBe(" and the rest of a long label\uE001");
+    expect(Array.from(shown!)).toHaveLength(80);
+    expect(shown!.endsWith("😀")).toBe(true);
     expect(shown).not.toMatch(
       /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
     );
