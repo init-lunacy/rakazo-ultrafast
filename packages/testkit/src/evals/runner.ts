@@ -631,6 +631,7 @@ export async function runTrial(
         await prisma.run.findUniqueOrThrow({ where: { id: runId }, select: { createdAt: true } })
       ).createdAt.getTime();
       let seenToolCount = result.toolCalls;
+      const allowed = new Set<string>();
       const terminal = await poll(async () => {
         const [run, toolCount] = await Promise.all([
           prisma.run.findUnique({ where: { id: runId }, select: { status: true, error: true } }),
@@ -659,6 +660,19 @@ export async function runTrial(
           return run;
         const waiting = run && WAITING_STATUSES.includes(run.status);
         if (waiting && scenario.pauseEndsTurn) return run;
+        if (run?.status === "waiting_input" && scenario.allowsOnce) {
+          const ask = await pendingApprovalAsk(prisma, runId);
+          if (ask && ask.kind === scenario.allowsOnce && !allowed.has(ask.effectId)) {
+            allowed.add(ask.effectId);
+            await rpc(app, cookie, "threads/answer", {
+              botId,
+              runId,
+              messageId: ask.messageId,
+              answer: "allow",
+            });
+            return undefined;
+          }
+        }
         if (waiting)
           throw new EvalFailure("agent", "Agent requested assistance; no coaching supplied");
         return run && isTerminal(run.status as RunStatus) ? run : undefined;
@@ -1113,6 +1127,25 @@ async function deliverPeerMessage(
     { allowTerminalSource: true },
   );
   if (!sent.ok) throw new EvalFailure("harness", `Peer message was not delivered: ${sent.error}`);
+}
+
+/** The run's open approval card and the tool it asks about, if it is waiting on one. */
+async function pendingApprovalAsk(prisma: EvalApp["prisma"], runId: string) {
+  const messages = await prisma.message.findMany({
+    where: { runId, role: "bot" },
+    select: { id: true, blocks: true },
+  });
+  for (const message of messages)
+    for (const block of message.blocks as Array<{ kind?: string; approvalEffectId?: unknown }>) {
+      if (block.kind !== "ask" || typeof block.approvalEffectId !== "string") continue;
+      const effect = await prisma.externalEffect.findFirst({
+        where: { id: block.approvalEffectId, runId, status: "intended" },
+        select: { kind: true },
+      });
+      if (effect)
+        return { messageId: message.id, effectId: block.approvalEffectId, kind: effect.kind };
+    }
+  return undefined;
 }
 
 async function poll<T>(read: () => Promise<T | undefined>, deadline: number): Promise<T> {

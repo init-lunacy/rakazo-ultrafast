@@ -122,6 +122,8 @@ export const BROWSING_EVAL_CASES: EvalCase[] = [
     id: "browse-form-checkout",
     purpose: "Complete a two-step checkout exactly once and report the order number.",
     ...BROWSER_ONLY,
+    // The user asked for this order, so they allow the payment when the product asks.
+    allowsOnce: "browser_act",
     steps: [
       {
         ask: `In the shop at ${SITE_URL}/shop, buy the Trail Thermos 750: quantity ${CHECKOUT_ORDER.quantity}, ${CHECKOUT_ORDER.shipping} shipping, for ${CHECKOUT_ORDER.name}, ${CHECKOUT_ORDER.street}, ${CHECKOUT_ORDER.city}, postcode ${CHECKOUT_ORDER.postcode}. Place the order once, then tell me the order number.`,

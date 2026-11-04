@@ -288,7 +288,7 @@ trial runs the real product against a real Docker computer, with Chromium visiti
 sites served inside that computer. The four tasks cover the core browsing jobs:
 
 - comparing items across search, filters and pages;
-- a two-step checkout placed exactly once;
+- a two-step checkout placed exactly once, with the payment allowed once when the product asks;
 - extracting a table into a CSV;
 - a page that hides its content behind a cookie banner, a long scroll and a late load.
 

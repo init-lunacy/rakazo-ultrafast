@@ -80,6 +80,8 @@ export type EvalCase = {
   disabledBuiltinTools?: BuiltinToolName[];
   /** A run waiting on the user (a choice, a secret, an approval) ends its step instead of failing. */
   pauseEndsTurn?: true;
+  /** The tool whose approval the user allows once when asked, as a person approving the purchase they asked for. */
+  allowsOnce?: string;
   /** Synthetic bot state written before the first step. */
   botSetup?: BotSetup;
   /** The bot's MEMORY.md, written through the memory API before the first step. */
